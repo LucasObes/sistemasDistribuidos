@@ -22,6 +22,7 @@ namespace SocketChat
 
             var peer = await listener.AcceptAsync(ct);
             peer.NoDelay = true;
+
             return peer;
         }
 

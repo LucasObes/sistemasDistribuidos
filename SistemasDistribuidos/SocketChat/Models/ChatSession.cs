@@ -6,6 +6,8 @@ namespace SocketChat
     public static class ChatSession
     {
         private const string QuitCommand = "/quit";
+        private const string ListParticipantsCommand = "/list";
+        private const string PrivateMessageCommand = "/msg";
 
         public static async Task RunAsync(Socket socket, string name, CancellationToken ct)
         {
@@ -67,10 +69,14 @@ namespace SocketChat
                     var line = await Task.Run(Console.ReadLine);
 
                     if (line is null || line.Equals(QuitCommand, StringComparison.OrdinalIgnoreCase))
+                    {
                         return;
+                    }
 
                     if (line.Length == 0)
+                    {
                         continue;
+                    }
 
                     var payload = Encoding.UTF8.GetBytes($"{name}: {line}");
                     await Frames.WriteAsync(socket, payload, session.Token);
