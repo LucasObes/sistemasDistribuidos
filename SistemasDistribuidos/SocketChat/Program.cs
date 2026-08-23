@@ -1,13 +1,14 @@
 ﻿using SocketChat;
 using System.Net.Sockets;
 
-if (args.Length == 0)
+if (args.Length < 3)
 {
     PrintUsage();
     return 1;
 }
 
 using var cts = new CancellationTokenSource();
+
 Console.CancelKeyPress += (_, e) =>
 {
     e.Cancel = true;
@@ -16,31 +17,23 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
-    switch (args[0].ToLowerInvariant())
-    {
-        case "listen":
-            {
-                var port = ReadInt(args, 1, 9000);
-                var name = ReadText(args, 2, "peer-a");
-                using var socket = await Connection.ListenAsync(port, cts.Token);
-                await ChatSession.RunAsync(socket, name, cts.Token);
-                return 0;
-            }
+    var port = ReadPort(args[0]);
+    var name = ReadText(args[1], "name");
+    var advertiseHost = ReadText(args[2], "advertise host");
+    var knownPeers = ReadKnownPeers(args, 3);
 
-        case "connect":
-            {
-                var host = ReadText(args, 1, "127.0.0.1");
-                var port = ReadInt(args, 2, 9000);
-                var name = ReadText(args, 3, "peer-b");
-                using var socket = await Connection.ConnectAsync(host, port, cts.Token);
-                await ChatSession.RunAsync(socket, name, cts.Token);
-                return 0;
-            }
+    using var listener = Connection.CreateListener(port);
 
-        default:
-            PrintUsage();
-            return 1;
-    }
+    var session = new ChatSession(
+        name,
+        advertiseHost,
+        port,
+        listener,
+        knownPeers);
+
+    await session.RunAsync(cts.Token);
+
+    return 0;
 }
 catch (OperationCanceledException)
 {
@@ -49,23 +42,92 @@ catch (OperationCanceledException)
 }
 catch (SocketException ex)
 {
-    Console.Error.WriteLine($"Socket error: {ex.SocketErrorCode} - {ex.Message}");
+    Console.Error.WriteLine(
+        $"Socket error: {ex.SocketErrorCode} - {ex.Message}");
+    return 1;
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine(
+        $"Error: {ex.Message}");
     return 1;
 }
 
-static int ReadInt(string[] args, int index, int fallback) =>
-    args.Length > index && int.TryParse(args[index], out var value) ? value : fallback;
+static int ReadPort(string value)
+{
+    if (!int.TryParse(value, out var port) ||
+        port < 1 ||
+        port > 65535)
+    {
+        throw new ArgumentException(
+            $"Invalid port '{value}'.");
+    }
 
-static string ReadText(string[] args, int index, string fallback) =>
-    args.Length > index && !string.IsNullOrWhiteSpace(args[index]) ? args[index] : fallback;
+    return port;
+}
 
-static void PrintUsage() => Console.WriteLine("""
-    Socket chat between two peers.
+static string ReadText(
+    string value,
+    string description)
+{
+    if (string.IsNullOrWhiteSpace(value))
+    {
+        throw new ArgumentException(
+            $"Invalid {description}.");
+    }
 
-      chat listen  [port] [name]
-      chat connect [host] [port] [name]
+    return value;
+}
 
-    Example:
-      chat listen 9000 alice
-      chat connect 127.0.0.1 9000 bob
-    """);
+static IReadOnlyCollection<KnownPeer> ReadKnownPeers(
+    string[] args,
+    int startIndex)
+{
+    var peers = new List<KnownPeer>();
+
+    for (var i = startIndex; i < args.Length; i++)
+    {
+        var value = args[i];
+        var separatorIndex = value.LastIndexOf(':');
+
+        if (separatorIndex <= 0 ||
+            separatorIndex >= value.Length - 1)
+        {
+            throw new ArgumentException(
+                $"Invalid peer '{value}'. Expected host:port.");
+        }
+
+        var host = value[..separatorIndex];
+        var port = ReadPort(
+            value[(separatorIndex + 1)..]);
+
+        peers.Add(new KnownPeer(host, port));
+    }
+
+    return peers;
+}
+
+static void PrintUsage()
+{
+    Console.WriteLine("""
+        SocketChat - Distributed Chat
+
+        Usage:
+          chat <port> <name> <advertise-host> [known-peer...]
+
+        Known peer format:
+          host:port
+
+        Example:
+          chat 9000 alice 127.0.0.1 127.0.0.1:9001 127.0.0.1:9002
+
+          chat 9001 bob 127.0.0.1 127.0.0.1:9000 127.0.0.1:9002
+
+          chat 9002 carlos 127.0.0.1 127.0.0.1:9000 127.0.0.1:9001
+
+        Commands:
+          /list
+          /msg <name> <message>
+          /quit
+        """);
+}
