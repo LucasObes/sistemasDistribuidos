@@ -495,6 +495,8 @@ namespace SocketChat
                     break;
 
                 case MessageType.Left:
+                    RemoveKnownPeer(participant);
+
                     await RemoveParticipantAsync(
                         participant,
                         announce: false);
@@ -609,7 +611,7 @@ namespace SocketChat
                         continue;
                     }
 
-                    await BroadcastMessageAsync(
+                    BroadcastMessage(
                         line,
                         ct);
                 }
@@ -622,7 +624,7 @@ namespace SocketChat
             }
         }
 
-        private async Task BroadcastMessageAsync(
+        private void BroadcastMessage(
             string text,
             CancellationToken ct)
         {
@@ -631,15 +633,20 @@ namespace SocketChat
                     _name,
                     text);
 
-            var tasks = _participants.Values
-                .Select(participant =>
-                    SendToParticipantAndHandleFailureAsync(
-                        participant,
-                        payload,
-                        ct))
-                .ToArray();
+            if (!IsWithinFrameLimit(payload))
+            {
+                return;
+            }
 
-            await Task.WhenAll(tasks);
+            // O envio nao e aguardado: um participante que parou de consumir
+            // nao pode atrasar a entrega para os demais nem travar a digitacao.
+            foreach (var participant in _participants.Values)
+            {
+                _ = SendToParticipantAndHandleFailureAsync(
+                    participant,
+                    payload,
+                    ct);
+            }
         }
 
         private async Task SendPrivateMessageAsync(
@@ -672,12 +679,33 @@ namespace SocketChat
                 return;
             }
 
-            await SendToParticipantAndHandleFailureAsync(
-                participant,
+            var payload =
                 ChatProtocol.CreatePrivateMessage(
                     _name,
-                    text),
+                    text);
+
+            if (!IsWithinFrameLimit(payload))
+            {
+                return;
+            }
+
+            await SendToParticipantAndHandleFailureAsync(
+                participant,
+                payload,
                 ct);
+        }
+
+        private static bool IsWithinFrameLimit(byte[] payload)
+        {
+            if (payload.Length <= Frames.MaxFrameSize)
+            {
+                return true;
+            }
+
+            Console.WriteLine(
+                $"Message is too long: {payload.Length} bytes, the limit is {Frames.MaxFrameSize} bytes. Nothing was sent.");
+
+            return false;
         }
 
         private async Task BroadcastPeerAsync(
@@ -786,6 +814,14 @@ namespace SocketChat
                     participant,
                     announce: true);
             }
+            catch (ArgumentException ex)
+            {
+                // O envio nao e aguardado por quem chama, entao um payload
+                // invalido precisa ser reportado aqui em vez de virar uma
+                // excecao silenciosa. A conexao continua valida.
+                Console.Error.WriteLine(
+                    $"[message to {participant.Name} was not sent: {ex.Message}]");
+            }
         }
 
         private async Task SendToParticipantAsync(
@@ -861,6 +897,16 @@ namespace SocketChat
                 }
             }
             catch (OperationCanceledException) { }
+        }
+
+        private void RemoveKnownPeer(Participant participant)
+        {
+            // Saida limpa: o peer avisou que esta saindo, entao paramos de
+            // tentar reconectar. Se ele voltar, quem reconecta e ele, e a
+            // malha se recompoe pelo handshake.
+            _knownPeers.TryRemove(
+                participant.EndpointKey,
+                out _);
         }
 
         private bool AddKnownPeer(KnownPeer peer)
