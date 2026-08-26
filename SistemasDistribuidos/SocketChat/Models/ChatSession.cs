@@ -126,7 +126,7 @@ namespace SocketChat
             catch (Exception ex)
             {
                 Console.Error.WriteLine(
-                    $"[accept failed: {ex.GetType().Name} - {ex.Message}]");
+                   $"[accept failed: {ex.GetType().Name} - {ex.Message}]");
             }
         }
 
@@ -466,6 +466,7 @@ namespace SocketChat
                 }
             }
             catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
             catch (Exception ex)
             {
                 Console.Error.WriteLine(
